@@ -57,3 +57,10 @@ mkdir -p "$ROOT/dist"
 rm -f "$ROOT/dist/Northbound-iOS.ipa"
 (cd "$BUILD" && zip -qry "$ROOT/dist/Northbound-iOS.ipa" Payload)
 ls -lh "$ROOT/dist/Northbound-iOS.ipa"
+
+# Build log checks: the binary must be an arm64 iOS Mach-O, and the bundle must
+# carry the game and the compiled icon.
+file "$APP/Northbound"
+otool -L "$APP/Northbound" | head -n 12 || true
+otool -l "$APP/Northbound" | grep -A4 LC_BUILD_VERSION || true
+unzip -l "$ROOT/dist/Northbound-iOS.ipa" | head -n 20
