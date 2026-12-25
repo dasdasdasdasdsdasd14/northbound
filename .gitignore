@@ -1,0 +1,5 @@
+dist/
+packaging/ios/build/
+packaging/desktop/node_modules/
+packaging/desktop/www/
+packaging/desktop/dist/

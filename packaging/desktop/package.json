@@ -1,0 +1,12 @@
+{
+  "name": "northbound",
+  "productName": "Northbound",
+  "version": "1.0.0",
+  "description": "Northbound - a fictional North Valley field story",
+  "main": "main.cjs",
+  "private": true,
+  "devDependencies": {
+    "@electron/packager": "^18.0.0",
+    "electron": "^31.0.0"
+  }
+}

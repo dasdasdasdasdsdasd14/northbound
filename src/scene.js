@@ -33,12 +33,24 @@ export class Scene {
 
 /// Owns the renderer, the camera and the frame loop, and runs one Scene.
 export class SceneManager {
-  constructor(renderer, camera, stage) {
+  constructor(renderer, camera, stage, device = null) {
     this.renderer = renderer;
     this.camera = camera;
     this.stage = stage;
+    this.device = device;
     this.clock = new THREE.Clock();
     this.scene = null;
+
+    // Resolution budget: the frame rate is held steady by trading pixels for
+    // time, never going above the device's cap.
+    this.pixelRatio = renderer.getPixelRatio();
+    this.maxPixelRatio = device?.maxPixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
+    this.pixelCeiling = Math.max(this.maxPixelRatio, this.pixelRatio);
+    this.minPixelRatio = Math.min(0.65, this.pixelRatio);
+    this.frameTime = 0;
+    this.sampleTimer = 0;
+    this.fastSamples = 0;
+    this.lastRaiseAt = -1e9;
 
     // The panel can be any shape, a phone's or a wide window's, and can change
     // while the game runs, so the canvas follows the element rather than the
@@ -78,12 +90,51 @@ export class SceneManager {
     this.renderer.setAnimationLoop(() => {
       // Capped because a backgrounded tab returns one enormous delta, and
       // anything integrating against it teleports through the world.
-      const dt = Math.min(this.clock.getDelta(), 0.1);
+      const raw = this.clock.getDelta();
+      const dt = Math.min(raw, 0.1);
       if (this.scene) {
         this.scene.update(dt);
         this.renderer.render(this.scene.root, this.camera);
       }
+      this.adaptResolution(raw);
     });
+  }
+
+  /// Holds the display's refresh rate by trading render resolution for frame
+  /// time: drop a step as soon as frames run long, climb back only after a
+  /// stretch of comfortable frames, and remember a step that could not hold.
+  adaptResolution(raw) {
+    if (!(raw > 0) || raw > 0.25) return;
+    this.frameTime = this.frameTime ? this.frameTime * 0.94 + raw * 0.06 : raw;
+    this.sampleTimer += raw;
+    if (this.sampleTimer < 1) return;
+    this.sampleTimer = 0;
+    const now = performance.now();
+    if (this.frameTime > 0.019) {
+      this.fastSamples = 0;
+      if (this.pixelRatio > this.minPixelRatio + 0.01) {
+        const lowered = Math.max(this.minPixelRatio, this.pixelRatio * 0.86);
+        if (now - this.lastRaiseAt < 8000) this.pixelCeiling = Math.min(this.pixelCeiling, lowered);
+        this.applyPixelRatio(lowered);
+      }
+      return;
+    }
+    if (this.frameTime < 0.0172) {
+      this.fastSamples++;
+      if (this.fastSamples >= 5 && this.pixelRatio < this.pixelCeiling - 0.01) {
+        this.fastSamples = 0;
+        this.lastRaiseAt = now;
+        this.applyPixelRatio(Math.min(this.pixelCeiling, this.pixelRatio * 1.09));
+      }
+      return;
+    }
+    this.fastSamples = 0;
+  }
+
+  applyPixelRatio(ratio) {
+    if (Math.abs(ratio - this.pixelRatio) < 0.008) return;
+    this.pixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
   }
 }
 

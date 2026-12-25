@@ -1,0 +1,71 @@
+name: Build downloads
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned iOS app
+        run: bash packaging/ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Northbound-iOS-ipa
+          path: dist/Northbound-iOS.ipa
+          if-no-files-found: error
+
+  pc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Copy game files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path packaging/desktop/www | Out-Null
+          Copy-Item index.html, game.json packaging/desktop/www
+          Copy-Item -Recurse src, styles, vendor, assets packaging/desktop/www
+      - name: Install Electron
+        working-directory: packaging/desktop
+        run: npm install --no-audit --no-fund
+      - name: Package Windows app
+        working-directory: packaging/desktop
+        run: npx electron-packager . Northbound --platform=win32 --arch=x64 --out=dist --overwrite --ignore="^/dist"
+      - name: Zip build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path packaging/desktop/dist/Northbound-win32-x64 -DestinationPath dist/Northbound-PC-win64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Northbound-PC-windows
+          path: dist/Northbound-PC-win64.zip
+          if-no-files-found: error
+
+  release:
+    needs: [ios, pc]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish downloads release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view downloads >/dev/null 2>&1 || gh release create downloads \
+            --title "Northbound downloads" \
+            --notes "Northbound for iOS (unsigned .ipa - sideload with AltStore or Sideloadly) and for Windows PC (unzip and run Northbound.exe)." \
+            --latest
+          gh release upload downloads dist/Northbound-iOS.ipa dist/Northbound-PC-win64.zip --clobber
