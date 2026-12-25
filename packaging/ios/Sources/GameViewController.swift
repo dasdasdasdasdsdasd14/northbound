@@ -11,7 +11,6 @@ final class GameViewController: UIViewController, WKUIDelegate {
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
-        config.preferredContentMode = .mobile
         webView = WKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.uiDelegate = self
