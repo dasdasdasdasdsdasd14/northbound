@@ -3,6 +3,7 @@ import { Scene } from '../scene.js';
 import { addButton, addText, clearHUD } from '../hud.js';
 import { haptic } from '../haptics.js';
 import { CHAPTERS } from '../chapters.js';
+import { installNorthboundShaders } from '../graphics.js';
 
 const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
@@ -57,10 +58,27 @@ function canvasTexture(width, height, draw, repeatX = 1, repeatY = 1) {
   return texture;
 }
 
+function pineLayerGeometry(radius, height) {
+  const profile = [
+    new THREE.Vector2(0, -height * 0.5),
+    new THREE.Vector2(radius * 0.74, -height * 0.38),
+    new THREE.Vector2(radius, -height * 0.27),
+    new THREE.Vector2(radius * 0.77, -height * 0.16),
+    new THREE.Vector2(radius * 0.59, height * 0.02),
+    new THREE.Vector2(radius * 0.72, height * 0.12),
+    new THREE.Vector2(radius * 0.43, height * 0.29),
+    new THREE.Vector2(radius * 0.32, height * 0.39),
+    new THREE.Vector2(0, height * 0.5)
+  ];
+  return new THREE.LatheGeometry(profile, 20);
+}
+
 export class NorthboundScene extends Scene {
   create() {
     this.textures = this.createTextures();
     this.root.background = this.textures.sky;
+    this.root.environment = this.textures.environment;
+    this.root.environmentIntensity = 0.58;
     this.root.fog = new THREE.Fog(0xc8b9a2, 65, 235);
     this.game.camera.fov = 72;
     this.game.camera.near = 0.1;
@@ -213,11 +231,11 @@ export class NorthboundScene extends Scene {
       chapterMarker: new THREE.MeshBasicMaterial({ color: 0x8be9cf, depthTest: false }),
       sideMarker: new THREE.MeshBasicMaterial({ color: 0xe8b26a, depthTest: false })
     };
-    this.chapterCrystalGeometry = new THREE.OctahedronGeometry(0.29, 0);
-    this.chapterRingGeometry = new THREE.TorusGeometry(0.48, 0.035, 6, 20);
-    this.pulseGeometry = new THREE.SphereGeometry(0.14, 10, 8);
-    this.hostilePulseGeometry = new THREE.SphereGeometry(0.2, 8, 6);
-    this.scoutMarkGeometry = new THREE.OctahedronGeometry(0.19, 0);
+    this.chapterCrystalGeometry = new THREE.OctahedronGeometry(0.29, 1);
+    this.chapterRingGeometry = new THREE.TorusGeometry(0.48, 0.035, 12, 40);
+    this.pulseGeometry = new THREE.SphereGeometry(0.14, 18, 12);
+    this.hostilePulseGeometry = new THREE.SphereGeometry(0.2, 16, 10);
+    this.scoutMarkGeometry = new THREE.OctahedronGeometry(0.19, 1);
     this.shadowGeometry = new THREE.PlaneGeometry(1.9, 1.9);
     this.buildWorld();
     this.buildTruck();
@@ -226,6 +244,10 @@ export class NorthboundScene extends Scene {
     this.buildEnemies();
     this.buildChapterTargets();
     this.setupChapter(this.currentChapterIndex);
+    this.updateGraphics = installNorthboundShaders(this.root, {
+      waterMaterial: this.materials.water,
+      windMaterials: [this.materials.pineLow, this.materials.pineMid, this.materials.pineHigh]
+    });
     this.buildHUD();
     this.bindInput();
     this.updateCamera(0);
@@ -410,6 +432,27 @@ export class NorthboundScene extends Scene {
       ctx.fillRect(0, 0, w, h);
     });
 
+    const environment = canvasTexture(512, 256, (ctx, w, h) => {
+      const gradient = ctx.createLinearGradient(0, 0, 0, h);
+      gradient.addColorStop(0, '#496b7d');
+      gradient.addColorStop(0.34, '#8aa6aa');
+      gradient.addColorStop(0.52, '#d6c09f');
+      gradient.addColorStop(0.7, '#b6b29a');
+      gradient.addColorStop(1, '#354139');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, w, h);
+      const sunGlow = ctx.createRadialGradient(w * 0.72, h * 0.46, 1, w * 0.72, h * 0.46, 72);
+      sunGlow.addColorStop(0, 'rgba(255,225,174,.7)');
+      sunGlow.addColorStop(0.18, 'rgba(255,218,168,.24)');
+      sunGlow.addColorStop(1, 'rgba(255,218,168,0)');
+      ctx.fillStyle = sunGlow;
+      ctx.fillRect(0, 0, w, h);
+    });
+    environment.mapping = THREE.EquirectangularReflectionMapping;
+    environment.wrapS = THREE.RepeatWrapping;
+    environment.wrapT = THREE.ClampToEdgeWrapping;
+    environment.anisotropy = 4;
+
     const sky = canvasTexture(64, 512, (ctx, w, h) => {
       const g = ctx.createLinearGradient(0, 0, 0, h);
       g.addColorStop(0, '#456d8c');
@@ -424,7 +467,7 @@ export class NorthboundScene extends Scene {
     sky.wrapT = THREE.ClampToEdgeWrapping;
     sky.repeat.set(1, 1);
 
-    return { grass, dirt, dirtPatch, wood, rock, bark, water, cloud, shadow, sky };
+    return { grass, dirt, dirtPatch, wood, rock, bark, water, cloud, shadow, sky, environment };
   }
 
   box(parent, size, position, material, rotationY = 0) {
@@ -552,11 +595,15 @@ export class NorthboundScene extends Scene {
     const rnd = seededRandom(7719);
     const dummy = new THREE.Object3D();
 
-    const bushGeometry = new THREE.SphereGeometry(0.62, 7, 5);
+    const bushGeometry = new THREE.SphereGeometry(0.62, 12, 8);
     const bushMaterial = new THREE.MeshStandardMaterial({ color: 0x36523a, roughness: 1 });
     const bushCount = 190;
     const bushes = new THREE.InstancedMesh(bushGeometry, bushMaterial, bushCount);
+    const bushTint = new THREE.Color();
     for (let i = 0; i < bushCount; i++) {
+      const shade = 0.86 + (i % 8) * 0.018;
+      bushTint.setRGB(shade, shade * 1.02, shade * 0.94);
+      bushes.setColorAt(i, bushTint);
       let placed = false;
       for (let tries = 0; tries < 24 && !placed; tries++) {
         const x = -90 + rnd() * 124;
@@ -582,13 +629,18 @@ export class NorthboundScene extends Scene {
       }
     }
     bushes.instanceMatrix.needsUpdate = true;
+    bushes.instanceColor.needsUpdate = true;
     bushes.computeBoundingSphere();
     this.root.add(bushes);
 
-    const stoneGeometry = new THREE.DodecahedronGeometry(0.27, 0);
+    const stoneGeometry = new THREE.DodecahedronGeometry(0.27, 1);
     const stoneCount = 170;
     const stones = new THREE.InstancedMesh(stoneGeometry, this.materials.rock, stoneCount);
+    const stoneTint = new THREE.Color();
     for (let i = 0; i < stoneCount; i++) {
+      const shade = 0.88 + (i % 6) * 0.02;
+      stoneTint.setRGB(shade, shade * 0.99, shade * 0.96);
+      stones.setColorAt(i, stoneTint);
       let placed = false;
       for (let tries = 0; tries < 24 && !placed; tries++) {
         const x = -90 + rnd() * 124;
@@ -613,14 +665,15 @@ export class NorthboundScene extends Scene {
       }
     }
     stones.instanceMatrix.needsUpdate = true;
+    stones.instanceColor.needsUpdate = true;
     stones.computeBoundingSphere();
     this.root.add(stones);
   }
 
   buildTruck() {
-    const bodyMaterial = new THREE.MeshStandardMaterial({ color: 0x68734d, roughness: 0.82, metalness: 0.08 });
+    const bodyMaterial = new THREE.MeshPhysicalMaterial({ color: 0x68734d, roughness: 0.58, metalness: 0.08, clearcoat: 0.34, clearcoatRoughness: 0.28 });
     const trimMaterial = new THREE.MeshStandardMaterial({ color: 0x313a35, roughness: 0.78, metalness: 0.2 });
-    const glassMaterial = new THREE.MeshStandardMaterial({ color: 0x32464a, roughness: 0.38, metalness: 0.18 });
+    const glassMaterial = new THREE.MeshPhysicalMaterial({ color: 0x32464a, roughness: 0.2, metalness: 0.12, clearcoat: 0.9, clearcoatRoughness: 0.08 });
     const bedMaterial = new THREE.MeshStandardMaterial({ color: 0x4b5841, roughness: 0.95 });
     const tireMaterial = new THREE.MeshStandardMaterial({ color: 0x202522, roughness: 0.98 });
     const rimMaterial = new THREE.MeshStandardMaterial({ color: 0x9c9c86, roughness: 0.52, metalness: 0.58 });
@@ -649,6 +702,8 @@ export class NorthboundScene extends Scene {
     for (const side of [-1, 1]) {
       this.box(group, [0.055, 0.65, 1.03], [side * 0.93, 1.68, -0.12], glassMaterial);
       this.box(group, [0.055, 0.09, 0.34], [side * 0.96, 1.05, 0.28], trimMaterial);
+      this.box(group, [0.05, 0.07, 0.22], [side * 0.94, 1.28, -0.36], trimMaterial);
+      this.box(group, [0.16, 0.09, 0.86], [side * 1.02, 0.62, -0.3], trimMaterial);
       const mirror = this.box(group, [0.2, 0.15, 0.23], [side * 1.06, 1.67, -0.82], trimMaterial);
       mirror.rotation.y = side * -0.12;
     }
@@ -660,13 +715,19 @@ export class NorthboundScene extends Scene {
     this.box(group, [2.18, 0.2, 0.18], [0, 0.54, -2.19], trimMaterial);
     this.box(group, [2.18, 0.2, 0.18], [0, 0.54, 2.24], trimMaterial);
     this.box(group, [0.68, 0.34, 0.055], [0, 0.98, -2.09], grilleMaterial);
+    for (let slat = 0; slat < 4; slat++) {
+      this.box(group, [0.58, 0.035, 0.025], [0, 0.86 + slat * 0.09, -2.13], trimMaterial);
+    }
     for (const side of [-1, 1]) {
       this.box(group, [0.34, 0.26, 0.07], [side * 0.77, 1.17, -2.1], headlightMaterial);
       this.box(group, [0.31, 0.28, 0.07], [side * 0.76, 1.09, 2.13], tailLightMaterial);
     }
 
-    const tireGeometry = new THREE.CylinderGeometry(0.48, 0.48, 0.34, 14);
-    const rimGeometry = new THREE.CylinderGeometry(0.27, 0.27, 0.37, 12);
+    const tireGeometry = new THREE.CylinderGeometry(0.48, 0.48, 0.34, 32);
+    const rimGeometry = new THREE.CylinderGeometry(0.27, 0.27, 0.37, 24);
+    const sidewallGeometry = new THREE.TorusGeometry(0.34, 0.025, 8, 32);
+    const rimLipGeometry = new THREE.TorusGeometry(0.235, 0.018, 8, 28);
+    const hubGeometry = new THREE.CylinderGeometry(0.105, 0.105, 0.045, 24);
     const wheels = [];
     for (const z of [-1.43, 1.43]) {
       for (const x of [-1.02, 1.02]) {
@@ -681,6 +742,20 @@ export class NorthboundScene extends Scene {
         const rim = new THREE.Mesh(rimGeometry, rimMaterial);
         rim.rotation.z = Math.PI / 2;
         spin.add(rim);
+        for (const side of [-1, 1]) {
+          const sidewall = new THREE.Mesh(sidewallGeometry, tireMaterial);
+          sidewall.rotation.y = Math.PI / 2;
+          sidewall.position.x = side * 0.172;
+          spin.add(sidewall);
+          const lip = new THREE.Mesh(rimLipGeometry, rimMaterial);
+          lip.rotation.y = Math.PI / 2;
+          lip.position.x = side * 0.19;
+          spin.add(lip);
+          const hub = new THREE.Mesh(hubGeometry, rimMaterial);
+          hub.rotation.z = Math.PI / 2;
+          hub.position.x = side * 0.19;
+          spin.add(hub);
+        }
         wheels.push({ mount, spin, front: z < 0 });
       }
     }
@@ -749,9 +824,26 @@ export class NorthboundScene extends Scene {
     this.playerRig.add(body);
     this.playerBody = body;
 
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.68, 12), coat);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.68, 20), coat);
     torso.position.y = 0.34;
     body.add(torso);
+    const harnessGeometry = new THREE.BoxGeometry(0.075, 0.5, 0.04);
+    for (const side of [-1, 1]) {
+      const harness = new THREE.Mesh(harnessGeometry, pants);
+      harness.position.set(side * 0.19, 0.4, -0.365);
+      harness.rotation.z = side * -0.24;
+      body.add(harness);
+    }
+    const rangerPatch = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.035), coatTrim);
+    rangerPatch.position.set(0.13, 0.52, -0.405);
+    body.add(rangerPatch);
+    const shoulderPadGeometry = new THREE.SphereGeometry(0.17, 16, 10);
+    for (const side of [-1, 1]) {
+      const shoulderPad = new THREE.Mesh(shoulderPadGeometry, coatTrim);
+      shoulderPad.scale.set(1.1, 0.62, 1.05);
+      shoulderPad.position.set(side * 0.32, 0.57, -0.015);
+      body.add(shoulderPad);
+    }
     this.box(body, [0.46, 0.3, 0.11], [0, 0.4, -0.22], pants);
     this.box(body, [0.5, 0.1, 0.32], [0, 0.03, 0], coatTrim);
     const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.24), pants);
@@ -765,10 +857,10 @@ export class NorthboundScene extends Scene {
     headGroup.position.set(0, 0.78, -0.015);
     body.add(headGroup);
     this.playerHead = headGroup;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), face);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 24, 16), face);
     head.position.set(0, 0.12, 0);
     headGroup.add(head);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), coat);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 14), coat);
     cap.position.set(0, 0.28, 0.02);
     cap.scale.set(1.1, 0.66, 1.08);
     headGroup.add(cap);
@@ -778,20 +870,20 @@ export class NorthboundScene extends Scene {
     for (const side of [-1, 1]) {
       const arm = new THREE.Group();
       arm.position.set(side * 0.37, 0.6, 0);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.44, 9), coat);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.44, 16), coat);
       upper.position.y = -0.22;
       arm.add(upper);
       const elbow = new THREE.Group();
       elbow.position.set(0, -0.44, 0);
       arm.add(elbow);
-      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.135, 0.38, 9), coat);
+      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.135, 0.38, 16), coat);
       forearm.position.set(0, -0.19, -0.01);
       elbow.add(forearm);
-      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.03, 6, 10), coatTrim);
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.03, 10, 20), coatTrim);
       cuff.rotation.x = Math.PI / 2;
       cuff.position.set(0, -0.37, -0.01);
       elbow.add(cuff);
-      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.115, 8, 6), boots);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 10), boots);
       glove.position.set(0, -0.44, -0.03);
       elbow.add(glove);
       body.add(arm);
@@ -800,13 +892,13 @@ export class NorthboundScene extends Scene {
 
       const leg = new THREE.Group();
       leg.position.set(side * 0.17, 0.9, 0);
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.4, 9), pants);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.4, 16), pants);
       thigh.position.y = -0.2;
       leg.add(thigh);
       const knee = new THREE.Group();
       knee.position.set(0, -0.4, 0);
       leg.add(knee);
-      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.105, 0.36, 9), pants);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.105, 0.36, 16), pants);
       shin.position.y = -0.18;
       knee.add(shin);
       const boot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.38), boots);
@@ -818,7 +910,7 @@ export class NorthboundScene extends Scene {
       this.playerKnees.push(knee);
     }
     this.healRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.58, 0.04, 6, 22),
+      new THREE.TorusGeometry(0.58, 0.04, 12, 36),
       this.materials.healGlow
     );
     this.healRing.rotation.x = Math.PI / 2;
@@ -852,7 +944,7 @@ export class NorthboundScene extends Scene {
     ];
     // One instanced cone per material keeps the whole ring of peaks to three
     // draw calls instead of two dozen, which matters on a tablet GPU.
-    const cone = new THREE.ConeGeometry(1, 1, 7, 1);
+    const cone = new THREE.ConeGeometry(1, 1, 16, 4);
     const evenCount = Math.ceil(peaks.length / 2);
     const oddCount = Math.floor(peaks.length / 2);
     const evenPeaks = new THREE.InstancedMesh(cone, farMaterial, evenCount);
@@ -906,24 +998,31 @@ export class NorthboundScene extends Scene {
     this.treeSpots = spots;
 
     const parts = [
-      [new THREE.CylinderGeometry(0.25, 0.36, 2.8, 7), this.materials.bark, 1.32],
-      [new THREE.ConeGeometry(2.5, 4.4, 7), this.materials.pineLow, 3.35],
-      [new THREE.ConeGeometry(1.95, 3.8, 7), this.materials.pineMid, 5.65],
-      [new THREE.ConeGeometry(1.4, 3.2, 7), this.materials.pineHigh, 7.75]
+      [new THREE.CylinderGeometry(0.25, 0.36, 2.8, 16), this.materials.bark, 1.32],
+      [pineLayerGeometry(2.5, 4.4), this.materials.pineLow, 3.35],
+      [pineLayerGeometry(1.95, 3.8), this.materials.pineMid, 5.65],
+      [pineLayerGeometry(1.4, 3.2), this.materials.pineHigh, 7.75]
     ];
     const matrix = new THREE.Matrix4();
     const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
     const quaternion = new THREE.Quaternion();
+    const tint = new THREE.Color();
     for (const [geometry, material, baseY] of parts) {
       const instanced = new THREE.InstancedMesh(geometry, material, spots.length);
       instanced.instanceMatrix.setUsage(THREE.StaticDrawUsage);
       for (let i = 0; i < spots.length; i++) {
         const spot = spots[i];
         position.set(spot.x, baseY * spot.scale, spot.z);
-        matrix.compose(position, quaternion, new THREE.Vector3(spot.scale, spot.scale, spot.scale));
+        scale.setScalar(spot.scale);
+        matrix.compose(position, quaternion, scale);
         instanced.setMatrixAt(i, matrix);
+        const shade = 0.88 + ((i * 7) % 9) * 0.015;
+        tint.setRGB(shade, Math.min(1, shade + 0.025), shade * 0.94);
+        instanced.setColorAt(i, tint);
       }
       instanced.instanceMatrix.needsUpdate = true;
+      instanced.instanceColor.needsUpdate = true;
       instanced.computeBoundingSphere();
       this.root.add(instanced);
     }
@@ -945,9 +1044,13 @@ export class NorthboundScene extends Scene {
       this.box(this.cabin, [0.12, 0.12, 6.2], [4.08, y, 0], this.materials.cabinLog);
     }
     const leftRoof = this.box(this.cabin, [5.6, 0.34, 7.2], [-1.45, 4.18, 0], this.materials.cabinRoof);
-    leftRoof.rotation.z = -0.47;
+    leftRoof.rotation.z = 0.47;
     const rightRoof = this.box(this.cabin, [5.6, 0.34, 7.2], [1.45, 4.18, 0], this.materials.cabinRoof);
-    rightRoof.rotation.z = 0.47;
+    rightRoof.rotation.z = -0.47;
+    this.box(this.cabin, [0.24, 0.2, 7.4], [0, 4.82, 0], this.materials.cabinLog);
+    for (const side of [-1, 1]) {
+      this.box(this.cabin, [0.18, 0.14, 7.4], [side * 4.05, 2.98, 0], this.materials.cabinRoof);
+    }
     this.box(this.cabin, [1.65, 2.5, 0.16], [0, 1.48, -3.21], this.materials.cabinWood);
     this.box(this.cabin, [1.65, 2.35, 0.2], [0, 1.27, -3.34], this.materials.cabinRoof);
     this.box(this.cabin, [2.8, 0.18, 2.2], [0, 0.92, -4.1], this.materials.cabinLog);
@@ -959,7 +1062,7 @@ export class NorthboundScene extends Scene {
       this.box(this.cabin, [1.25, 0.1, 0.16], [wx, 2.25, -3.3], this.materials.cabinWood);
     }
     this.solidSpots.push({ x, z, radius: 6.4 });
-    const porchLight = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), this.materials.window);
+    const porchLight = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 10), this.materials.window);
     porchLight.position.set(0, 3.0, -3.5);
     this.cabin.add(porchLight);
   }
@@ -981,20 +1084,20 @@ export class NorthboundScene extends Scene {
     tent2.rotation.y = Math.PI / 4;
     this.root.add(tent2);
 
-    const fireRing = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 0.32, 10), this.materials.rock);
+    const fireRing = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 0.32, 20), this.materials.rock);
     fireRing.position.set(0, 0.1, -55);
     this.root.add(fireRing);
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.6, 1.8, 7), this.materials.fire);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.6, 1.8, 14), this.materials.fire);
     flame.position.set(0, 1.0, -55);
     this.campFlame = flame;
     this.root.add(flame);
 
     for (let i = 0; i < 4; i++) {
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 1.35, 9), this.materials.crateEdge);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 1.35, 18), this.materials.crateEdge);
       const angle = i * Math.PI / 2 + 0.4;
       barrel.position.set(Math.cos(angle) * 11, 0.68, -55 + Math.sin(angle) * 10);
       this.root.add(barrel);
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.055, 5, 10), this.materials.crate);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.055, 10, 28), this.materials.crate);
       band.rotation.x = Math.PI / 2;
       band.position.set(barrel.position.x, 0.78, barrel.position.z);
       this.root.add(band);
@@ -1002,7 +1105,21 @@ export class NorthboundScene extends Scene {
   }
 
   buildRocks() {
-    const geometry = new THREE.SphereGeometry(1, 8, 6);
+    const geometry = new THREE.SphereGeometry(1, 18, 12);
+    const vertexPositions = geometry.attributes.position;
+    for (let i = 0; i < vertexPositions.count; i++) {
+      const x = vertexPositions.getX(i);
+      const y = vertexPositions.getY(i);
+      const z = vertexPositions.getZ(i);
+      const roughness = 1
+        + Math.sin(x * 7.1 + z * 4.3) * 0.045
+        + Math.sin(y * 8.7 - x * 3.9) * 0.028
+        + Math.cos(z * 8.3 + y * 3.1) * 0.018;
+      vertexPositions.setXYZ(i, x * roughness, y * roughness, z * roughness);
+    }
+    vertexPositions.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
     const material = this.materials.rock;
     const positions = [
       [-25, 7, 13, 2.8], [-30, 0, -19, 2.1], [24, 0, 16, 2.5],
@@ -1067,15 +1184,32 @@ export class NorthboundScene extends Scene {
     group.add(body);
     actor.body = body;
 
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.68, 10), fabric);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.68, 18), fabric);
     torso.position.y = 0.34;
     body.add(torso);
     const vest = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.4, 0.12), dark);
-    vest.position.set(0, 0.42, -0.21);
+    vest.position.set(0, 0.42, -0.29);
     body.add(vest);
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.12, 0.33), leather);
+    const shoulderPadGeometry = new THREE.SphereGeometry(0.17, 16, 10);
+    const pouchGeometry = new THREE.BoxGeometry(0.13, 0.15, 0.09);
+    for (const side of [-1, 1]) {
+      const shoulderPad = new THREE.Mesh(shoulderPadGeometry, dark);
+      shoulderPad.scale.set(1.08, 0.62, 1.05);
+      shoulderPad.position.set(side * 0.32, 0.57, -0.015);
+      body.add(shoulderPad);
+      const pouch = new THREE.Mesh(pouchGeometry, leather);
+      pouch.position.set(side * 0.19, 0.16, -0.31);
+      body.add(pouch);
+    }
+    const vestPatch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.025), leather);
+    vestPatch.position.set(0.12, 0.49, -0.36);
+    body.add(vestPatch);
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.12, 20), leather);
     belt.position.y = 0.04;
     body.add(belt);
+    const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.035), dark);
+    beltBuckle.position.set(0, 0.04, -0.385);
+    body.add(beltBuckle);
     const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.24), leather);
     backpack.position.set(0, 0.38, 0.29);
     body.add(backpack);
@@ -1084,7 +1218,7 @@ export class NorthboundScene extends Scene {
     headGroup.position.set(0, 0.78, 0);
     body.add(headGroup);
     actor.head = headGroup;
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.29, 10, 8), fabric);
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.29, 20, 14), fabric);
     hood.position.set(0, 0.16, 0.02);
     hood.scale.set(1.03, 1.05, 0.98);
     headGroup.add(hood);
@@ -1092,7 +1226,7 @@ export class NorthboundScene extends Scene {
     mask.position.set(0, 0.04, -0.24);
     headGroup.add(mask);
     for (const eyeX of [-0.105, 0.105]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), amber);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 8), amber);
       eye.position.set(eyeX, 0.185, -0.252);
       headGroup.add(eye);
     }
@@ -1100,16 +1234,16 @@ export class NorthboundScene extends Scene {
     for (const side of [-1, 1]) {
       const arm = new THREE.Group();
       arm.position.set(side * 0.37, 0.6, 0);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.42, 8), fabric);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.42, 14), fabric);
       upper.position.y = -0.21;
       arm.add(upper);
       const elbow = new THREE.Group();
       elbow.position.set(0, -0.42, 0);
       arm.add(elbow);
-      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.34, 8), fabric);
+      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.34, 14), fabric);
       forearm.position.set(0, -0.17, -0.01);
       elbow.add(forearm);
-      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), dark);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), dark);
       glove.position.set(0, -0.39, -0.025);
       elbow.add(glove);
       body.add(arm);
@@ -1118,13 +1252,17 @@ export class NorthboundScene extends Scene {
 
       const leg = new THREE.Group();
       leg.position.set(side * 0.17, 0.9, 0);
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.4, 8), leather);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.4, 14), leather);
       thigh.position.y = -0.2;
       leg.add(thigh);
       const knee = new THREE.Group();
       knee.position.set(0, -0.4, 0);
       leg.add(knee);
-      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.105, 0.35, 8), leather);
+      const kneePad = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 10), dark);
+      kneePad.scale.set(1.18, 0.65, 0.42);
+      kneePad.position.set(0, -0.04, -0.12);
+      knee.add(kneePad);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.105, 0.35, 14), leather);
       shin.position.y = -0.175;
       knee.add(shin);
       const boot = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.16, 0.4), dark);
@@ -3118,6 +3256,7 @@ export class NorthboundScene extends Scene {
 
   update(dt) {
     this.elapsed += dt;
+    this.updateGraphics?.(this.elapsed);
     if (this.textures?.water) {
       this.textures.water.offset.x = Math.sin(this.elapsed * 0.06) * 0.03;
       this.textures.water.offset.y = this.elapsed * 0.012;
@@ -3203,5 +3342,6 @@ export class NorthboundScene extends Scene {
     this.materials?.pulse?.dispose();
     this.materials?.hostilePulse?.dispose();
     this.textures?.sky?.dispose();
+    this.textures?.environment?.dispose();
   }
 }
